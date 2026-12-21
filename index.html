@@ -250,7 +250,17 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; border: 0; }
 .action-bar .action-btn { min-height: 54px; font-size: 16px; }
 .action-danger { color: var(--danger); border-color: #e3bcbc; }
 .back-jobs-bottom { margin-top: 14px; }
-</style>
+
+/* Signed screen: Send Signed PDF to Krome (primary) */
+.btn-krome {
+  flex-direction: column; gap: 6px; min-height: 92px; padding: 18px 20px;
+  background: var(--green); color: #fff; border-radius: 20px;
+  box-shadow: 0 12px 26px rgba(22, 101, 52, 0.30); text-align: center;
+}
+.btn-krome:active { background: #0f4d26; }
+.btn-krome-title { font-size: 24px; font-weight: 750; line-height: 1.15; }
+.btn-krome-sub { font-size: 14px; font-weight: 550; line-height: 1.3; color: #e3f5e9; max-width: 520px; }
+.krome-export-grid .btn-secondary, .krome-export-grid .btn-ghost { min-height: 56px; font-size: 17px; }</style>
       <link rel="manifest" href="./manifest.json" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
@@ -851,6 +861,36 @@ function setSigningLock(locked) { document.body.classList.toggle("signing-lock",
 function previewWidth() { return Math.min(860, Math.max(280, window.innerWidth - 52)); }
 function triggerDownload(url, filename) { const a = document.createElement("a"); a.href = url; a.download = filename; a.rel = "noopener"; document.body.append(a); a.click(); a.remove(); }
 function isIosIpad() { const ua = navigator.userAgent || ""; return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
+function buildKromeShareText(filename) {
+  const found = findQueueDoc(state.queueRef);
+  const job = found ? found.job : null;
+  const customer = (job && job.customer) || (state.meta && state.meta.customerName) || "";
+  const jobId = (job && job.jobId) || (state.meta && state.meta.jobId) || "";
+  const folderId = (job && job.driveFolderId) || "";
+  const form = found ? found.doc.label : (state.meta && state.meta.layout ? state.meta.layout.label : "Signed form");
+  const parts = ["Signed " + form + " for Krome"];
+  if (customer) parts.push("Customer: " + customer);
+  if (jobId) parts.push("Job #" + jobId);
+  if (folderId) parts.push("Drive folder ID: " + folderId);
+  parts.push("File: " + filename);
+  return parts.join(" | ");
+}
+async function shareSignedPdfToKrome(bytes, filename) {
+  const blob = new Blob([bytes], { type: "application/pdf" });
+  const file = new File([blob], filename, { type: "application/pdf" });
+  const text = buildKromeShareText(filename);
+  if (typeof navigator.share === "function") {
+    const data = { files: [file], title: filename, text };
+    let ok = true;
+    try { if (typeof navigator.canShare === "function") ok = navigator.canShare(data); } catch { ok = false; }
+    if (ok) {
+      try { await navigator.share(data); return "shared"; }
+      catch (err) { if (err && err.name === "AbortError") return "cancelled"; }
+    }
+  }
+  await shareOrSavePdf(bytes, filename);
+  return "downloaded";
+}
 async function shareOrSavePdf(bytes, filename) {
   const blob = new Blob([bytes], { type: "application/pdf" });
   const file = new File([blob], filename, { type: "application/pdf" });
@@ -952,6 +992,13 @@ function findQueueDoc(ref) {
   const doc = (job.docs || []).find((d) => d.id === ref.docId);
   return doc ? { job, doc } : null;
 }
+function extractDriveFolderId(j) {
+  const direct = j.driveFolderId || j.driveFolderID || j.folderId || j.driveFolder || "";
+  let s = String(direct || "").trim();
+  const m = s.match(/folders\/([A-Za-z0-9_-]+)/);
+  if (m) s = m[1];
+  return s.replace(/[^A-Za-z0-9_-]/g, "");
+}
 function normalizeBundle(raw) {
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.jobs)) throw new Error("That file is not a Daily Job Bundle (no jobs list found).");
   const jobs = raw.jobs.map((j, ji) => {
@@ -965,6 +1012,7 @@ function normalizeBundle(raw) {
       time: String(j.time || "").trim(),
       address: String(j.address || "").trim(),
       jobId: String(j.jobId || "").trim(),
+      driveFolderId: extractDriveFolderId(j),
       docs: docs.map((d, di) => {
         if (!d || !d.pdfBase64) throw new Error("A form for " + customer + " is missing its PDF data.");
         const bytes = b64ToBytes(d.pdfBase64);
@@ -1267,9 +1315,11 @@ async function renderSignedScreen() {
     '<div class="topbar"><div><h2>Signed · ' + escHtml(meta.customerName) + '</h2><p class="topbar-sub">' + escHtml(meta.layout.label) + " · Dated " + escHtml(state.dateText) + "</p></div>" +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost btn-sm" id="resign-btn" type="button">Re-Sign</button>' + (state.queueRef ? '<button class="btn btn-secondary btn-sm" id="new-pdf-btn" type="button">← Back to Today&apos;s Jobs</button>' : '<button class="btn btn-ghost btn-sm" id="new-pdf-btn" type="button">New PDF</button>') + '</div></div>' +
     '<section class="panel"><div class="filename-row"><label for="output-filename">Drive / Tablet Filename (editable)</label><input id="output-filename" type="text" value="' + escHtml(state.driveFileName) + '" /></div>' +
-    '<div class="export-grid"><button class="btn btn-primary" id="export-drive" type="button">Save / Share Drive Copy (Unflattened)</button><button class="btn btn-success" id="export-etrack" type="button">Save / Share E-Track Flat Copy (0 Fields · Safe Colors)</button></div>' +
-    '<p class="export-note"><strong>Drive Copy</strong> keeps normal colors &amp; editable fields for Google Drive / iPad. <strong>E-Track Flat Copy</strong> (<code>*_ETRACK_FLAT.pdf</code>) rasterizes every page onto an opaque white RGB background with 0 form fields so E-Track never renders it in negative.</p></section>' +
-    (state.queueRef ? '<button class="btn btn-secondary back-jobs-bottom" id="back-jobs-bottom" type="button">← Back to Today&apos;s Jobs</button>' : "") +
+    '<div class="export-grid krome-export-grid"><button class="btn btn-krome" id="export-krome" type="button"><span class="btn-krome-title">Send Signed PDF to Krome →</span><span class="btn-krome-sub">Pick Grok Bot in Share Sheet — Krome files to Drive &amp; drops back in chat</span></button>' +
+    '<button class="btn btn-secondary" id="export-etrack" type="button">Save / Share E-Track Flat Copy</button>' +
+    (state.queueRef ? '<button class="btn btn-ghost" id="back-jobs-mid" type="button">← Back to Today&apos;s Jobs</button>' : "") + "</div>" +
+    '<p class="export-note"><strong>Send Signed PDF to Krome</strong> shares the Drive-ready signed copy (normal colors &amp; editable fields). <strong>E-Track Flat Copy</strong> (<code>*_ETRACK_FLAT.pdf</code>) rasterizes every page onto an opaque white RGB background with 0 form fields so E-Track never renders it in negative.</p></section>' +
+    "" +
     '<div class="pages" id="signed-pages"></div></div></main>';
   const fnInput = document.getElementById("output-filename");
   fnInput.addEventListener("input", () => {
@@ -1280,12 +1330,14 @@ async function renderSignedScreen() {
   });
   document.getElementById("resign-btn").addEventListener("click", () => { state.signaturesByKey = {}; state.slotCursor = 0; renderSignModal(); });
   document.getElementById("new-pdf-btn").addEventListener("click", () => renderHome());
-  document.getElementById("export-drive").addEventListener("click", async () => {
+  document.getElementById("export-krome").addEventListener("click", async () => {
     let fn = fnInput.value.trim() || state.driveFileName;
     if (!/\.pdf$/i.test(fn)) fn += ".pdf";
-    await shareOrSavePdf(state.signedDriveBytes, fn);
+    await shareSignedPdfToKrome(state.signedDriveBytes, fn);
     await markQueueDocSigned();
   });
+  const backMid = document.getElementById("back-jobs-mid");
+  if (backMid) backMid.addEventListener("click", () => renderHome());
   document.getElementById("export-etrack").addEventListener("click", async () => {
     let fn = fnInput.value.trim() || state.driveFileName;
     if (!/\.pdf$/i.test(fn)) fn += ".pdf";
@@ -1308,7 +1360,8 @@ async function renderSignedScreen() {
   try { await renderPagesInto(state.signedDriveBytes, document.getElementById("signed-pages"), pageNums, previewWidth()); } finally { hideBusy(); }
 }
 
-renderHome();</script>
+renderHome();
+</script>
       <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', function () {
