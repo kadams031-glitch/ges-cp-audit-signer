@@ -260,7 +260,24 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; border: 0; }
 .btn-krome:active { background: #0f4d26; }
 .btn-krome-title { font-size: 24px; font-weight: 750; line-height: 1.15; }
 .btn-krome-sub { font-size: 14px; font-weight: 550; line-height: 1.3; color: #e3f5e9; max-width: 520px; }
-.krome-export-grid .btn-secondary, .krome-export-grid .btn-ghost { min-height: 56px; font-size: 17px; }</style>
+.krome-export-grid .btn-secondary, .krome-export-grid .btn-ghost { min-height: 56px; font-size: 17px; }
+
+/* v5: Sign All Forms (one signature for every form on the job) */
+.btn-sign-all { margin-top: 16px; min-height: 76px; font-size: 23px; font-weight: 750; border-radius: 20px; box-shadow: 0 12px 26px rgba(22, 101, 52, 0.28); }
+.btn-sign-all:active { background: #0f4d26; }
+.sign-all-hint { margin: 6px 2px 0; font-size: 14px; color: var(--muted); text-align: center; }
+.doc-list-secondary { gap: 8px; margin-top: 12px; }
+.doc-list-label { margin: 0 2px; font-size: 13px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.doc-row-secondary .btn { min-height: 46px; font-size: 16px; }
+.doc-row-secondary .btn-sm { width: 100%; }
+.doc-row-secondary.signed .btn-sm { width: auto; }
+.doc-row-secondary.signed .doc-open { width: 100%; }
+.coverage-line { margin: 4px 0 12px; font-size: 19px; font-weight: 700; color: var(--navy-deep); line-height: 1.35; }
+.multi-form-head { margin: 22px 4px 0; font-size: 20px; color: var(--navy-deep); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.multi-pages { margin-top: 10px; }
+.multi-secondary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.multi-flat-grid .btn-sm { width: 100%; }
+.multi-note { background: #fff4d6; color: #7a4b00; border: 1px solid #f0d79a; border-radius: 12px; padding: 10px 12px; font-size: 15px; font-weight: 600; }</style>
   </head>
   <body>
     <div id="app"></div>
@@ -1106,15 +1123,29 @@ function formatBundleDate(iso) {
   return d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
 }
 function renderJobCard(job, index) {
+  const multi = (job.docs || []).length >= 2;
   const docs = (job.docs || []).map((d) => {
     const ids = ' data-job="' + escHtml(job.id) + '" data-doc="' + escHtml(d.id) + '"';
     if (d.signed) {
+      if (multi) return '<div class="doc-row signed doc-row-secondary">' +
+        '<button class="btn btn-signed btn-sm doc-open" type="button"' + ids + ">" + escHtml(d.label) + " · Signed ✓</button>" +
+        '<button class="btn btn-ghost btn-sm doc-resign" type="button"' + ids + ">Re-sign</button></div>";
       return '<div class="doc-row signed">' +
         '<button class="btn btn-signed doc-open" type="button"' + ids + ">" + escHtml(d.label) + " · Signed ✓</button>" +
         '<button class="btn btn-ghost btn-sm doc-resign" type="button"' + ids + ">Re-sign</button></div>";
     }
+    if (multi) return '<div class="doc-row doc-row-secondary"><button class="btn btn-ghost btn-sm doc-open" type="button"' + ids + ">Sign " + escHtml(d.label) + " only →</button></div>";
     return '<div class="doc-row"><button class="btn ' + (d.id === "hs" ? "btn-primary" : "btn-success") + ' doc-open" type="button"' + ids + ">Sign " + escHtml(d.label) + " →</button></div>";
   }).join("");
+  let allBtn = "";
+  if (multi) {
+    const shorts = (job.docs || []).map((d) => jobShortFormName(d, null));
+    const tag = shorts.length === 2 ? " (" + shorts.join(" + ") + ")" : " (" + shorts.length + " Forms)";
+    const allSigned = jobAllSigned(job);
+    allBtn = '<button class="btn btn-success btn-sign-all" type="button" data-sign-all="' + escHtml(job.id) + '">' +
+      (allSigned ? "Signed ✓ — Send / Re-sign All" : "Sign All Forms" + escHtml(tag) + " →") + "</button>" +
+      (allSigned ? "" : '<p class="sign-all-hint">One customer signature signs every form on this job.</p>');
+  }
   const done = (job.docs || []).length > 0 && (job.docs || []).every((d) => d.signed);
   return '<article class="job-card' + (done ? " job-done" : "") + '" data-job-card="' + escHtml(job.id) + '">' +
     '<div class="job-head"><div class="job-title"><span class="job-num">Job ' + (index + 1) + "</span>" +
@@ -1123,7 +1154,7 @@ function renderJobCard(job, index) {
     (done ? '<span class="pill pill-green">All signed ✓</span>' : "") + "</div>" +
     '<button class="job-remove" type="button" data-remove-job="' + escHtml(job.id) + '" aria-label="Remove ' + escHtml(job.customer) + '">×</button></div>' +
     (job.address || job.jobId ? '<p class="job-meta">' + escHtml(job.address) + (job.address && job.jobId ? " · " : "") + (job.jobId ? "Job #" + escHtml(job.jobId) : "") + "</p>" : "") +
-    '<div class="doc-list">' + docs + "</div></article>";
+    allBtn + '<div class="doc-list' + (multi ? " doc-list-secondary" : "") + '">' + (multi ? '<p class="doc-list-label">Or open / sign one form:</p>' : "") + docs + "</div></article>";
 }
 
 async function renderHome(errMsg = "") {
@@ -1178,6 +1209,7 @@ async function renderHome(errMsg = "") {
     homeToastMsg = "All jobs cleared";
     await renderHome();
   });
+  rootEl.querySelectorAll("[data-sign-all]").forEach((btn) => btn.addEventListener("click", () => openSignAllJob(btn.getAttribute("data-sign-all"), false)));
   rootEl.querySelectorAll(".doc-open").forEach((btn) => btn.addEventListener("click", () => openQueueDoc(btn.getAttribute("data-job"), btn.getAttribute("data-doc"))));
   rootEl.querySelectorAll(".doc-resign").forEach((btn) => btn.addEventListener("click", async () => {
     const ref = { jobId: btn.getAttribute("data-job"), docId: btn.getAttribute("data-doc") };
@@ -1355,6 +1387,275 @@ async function renderSignedScreen() {
   const pageNums = Array.from({ length: meta.pageCount }, (_, i) => i + 1);
   showBusy("Rendering signed preview…");
   try { await renderPagesInto(state.signedDriveBytes, document.getElementById("signed-pages"), pageNums, previewWidth()); } finally { hideBusy(); }
+}
+
+
+// ==================== v5: Sign All Forms (one customer signature signs every form on the job) ====================
+const multiSign = { jobQueueId: null, forms: [], includeCoOwner: false, coOwnerName: "", dateText: "", notice: "" };
+
+function jobShortFormName(doc, meta) {
+  const id = meta ? meta.layoutId : "";
+  if (id === "prejob4" || doc.id === "packet" || /pre.?job|packet/i.test(doc.label || "")) return "Pre-Job";
+  if (id === "hs1" || doc.id === "hs" || /h&s|conditions|findings/i.test(doc.label || "")) return "H&S";
+  return doc.label || "Form";
+}
+function jobAllSigned(job) { const docs = job.docs || []; return docs.length > 0 && docs.every((d) => d.signed && d.signedDriveBase64); }
+function findQueueJob(jobQueueId) { return (jobQueue.jobs || []).find((j) => j.id === jobQueueId) || null; }
+
+async function openSignAllJob(jobQueueId, forceResign) {
+  await loadJobQueue();
+  const job = findQueueJob(jobQueueId);
+  if (!job) { await renderHome("That job is no longer in Today's Jobs."); return; }
+  showBusy("Opening all forms for " + job.customer + "…");
+  try {
+    const forms = [];
+    for (const doc of job.docs || []) {
+      const originalBytes = b64ToBytes(doc.pdfBase64);
+      const meta = await inspectPdf(originalBytes, doc.filename);
+      const names = buildSmartFilenames(doc.filename, meta.layoutId, meta);
+      forms.push({
+        docId: doc.id, label: doc.label, short: jobShortFormName(doc, meta), filename: doc.filename,
+        originalBytes, meta, driveFileName: names.driveName, etrackFileName: names.etrackName,
+        signedBytes: null, etrackBytes: null,
+      });
+    }
+    const order = { "Pre-Job": 0, "H&S": 1 };
+    forms.sort((a, b) => (order[a.short] ?? 2) - (order[b.short] ?? 2));
+    multiSign.jobQueueId = jobQueueId; multiSign.forms = forms; multiSign.notice = "";
+    multiSign.coOwnerName = (forms.find((f) => f.meta.coOwnerName) || { meta: {} }).meta.coOwnerName || "";
+    multiSign.includeCoOwner = Boolean(multiSign.coOwnerName);
+    multiSign.dateText = formatToday();
+    if (!forceResign && jobAllSigned(job)) {
+      for (const f of forms) {
+        const d = job.docs.find((x) => x.id === f.docId);
+        f.signedBytes = b64ToBytes(d.signedDriveBase64);
+        f.etrackBytes = d.signedEtrackBase64 ? b64ToBytes(d.signedEtrackBase64) : null;
+        if (d.driveFileName) { f.driveFileName = d.driveFileName; f.etrackFileName = d.etrackFileName || d.driveFileName.replace(/\.pdf$/i, "") + "_ETRACK_FLAT.pdf"; }
+        if (d.signedDateText) multiSign.dateText = d.signedDateText;
+      }
+      hideBusy();
+      await renderMultiSignedScreen();
+      return;
+    }
+    hideBusy();
+    await renderMultiPreviewScreen();
+  } catch (err) {
+    hideBusy();
+    await renderHome(err && err.message ? err.message : "Could not open the forms for that job.");
+  }
+}
+
+function describeFormCoverage(f) {
+  const lay = f.meta.layoutId;
+  if (lay === "prejob4") return f.label + " (Pages 2, 3, 4" + (multiSign.includeCoOwner ? " + Co-Owner line" : "") + ")";
+  if (lay === "hs1") return f.label + " (Family Partner signature + date)";
+  return f.label;
+}
+function coverageText() { return "1 signature covers: " + multiSign.forms.map(describeFormCoverage).join(" + "); }
+function hasCoOwnerOption() { return multiSign.forms.some((f) => f.meta.layout.optionalCoOwnerSlot); }
+
+async function renderMultiPreviewScreen() {
+  setSigningLock(false);
+  if (state.pad) { state.pad.destroy(); state.pad = null; }
+  const job = findQueueJob(multiSign.jobQueueId);
+  if (!job) { await renderHome(); return; }
+  const jobIdLabel = job.jobId || (multiSign.forms.find((f) => f.meta.jobId) || { meta: {} }).meta.jobId || "";
+  const slotHtml = multiSign.forms.map((f) => '<div class="slot-item"><strong>' + escHtml(f.label) + "</strong><span>" +
+    escHtml(f.meta.layoutId === "prejob4" ? "Pages 2, 3, 4 · Customer signature + dates (Page 1 cover untouched)" : f.meta.layoutId === "hs1" ? "Page 1 · Family Partner signature + date" : f.meta.layout.badge) + "</span></div>").join("");
+  const coOwnerHtml = hasCoOwnerOption()
+    ? '<label class="toggle-row"><input type="checkbox" id="multi-co-owner-toggle" ' + (multiSign.includeCoOwner ? "checked" : "") + " /><span>Include Co-Owner / Participant 2 signature on Page 4" + (multiSign.coOwnerName ? " (" + escHtml(multiSign.coOwnerName) + ")" : "") + "</span></label>"
+    : "";
+  rootEl.innerHTML = '<main class="screen"><div class="shell">' +
+    '<div class="topbar"><div><h2>' + escHtml(job.customer) + (jobIdLabel ? " · #" + escHtml(jobIdLabel) : "") + "</h2>" +
+    '<p class="topbar-sub">Sign All Forms · ' + multiSign.forms.length + " forms · one customer signature</p></div>" +
+    '<button class="btn btn-ghost btn-sm" id="multi-back-home" type="button">← Back to Today&apos;s Jobs</button></div>' +
+    '<section class="panel"><div class="pill-row"><span class="pill pill-green">One Signature · All Forms</span><span class="pill">Dated ' + escHtml(multiSign.dateText) + "</span></div>" +
+    '<p class="coverage-line" id="coverage-line">' + escHtml(coverageText()) + "</p>" +
+    '<div class="slot-list">' + slotHtml + "</div>" + coOwnerHtml +
+    '<button class="btn btn-success" id="multi-start-sign" type="button">Hand iPad to Customer &amp; Sign →</button>' +
+    '<p class="export-note">The customer signs once. That same signature and date are placed on every customer line of every form on this job.</p></section>' +
+    multiSign.forms.map((f, i) => '<h3 class="multi-form-head">' + escHtml(f.label) + (job.docs.find((d) => d.id === f.docId && d.signed) ? ' <span class="pill pill-green">Previously signed ✓ — will be replaced</span>' : "") + '</h3><div class="pages multi-pages" id="multi-preview-' + i + '"></div>').join("") +
+    "</div></main>";
+  document.getElementById("multi-back-home").addEventListener("click", () => renderHome());
+  const coToggle = document.getElementById("multi-co-owner-toggle");
+  if (coToggle) coToggle.addEventListener("change", () => { multiSign.includeCoOwner = coToggle.checked; renderMultiPreviewScreen(); });
+  document.getElementById("multi-start-sign").addEventListener("click", () => renderMultiSignModal());
+  showBusy("Rendering preview…");
+  try {
+    for (let i = 0; i < multiSign.forms.length; i += 1) {
+      const f = multiSign.forms[i];
+      const el = document.getElementById("multi-preview-" + i);
+      if (!el) return;
+      const badges = {};
+      if (f.meta.layoutId === "prejob4") { badges[1] = "Cover (no signature)"; badges[2] = "Application · Customer Sig + Date"; badges[3] = "Partnership Agreement · Family Partner Sig + Date"; badges[4] = "H&S Release · Participant Sig"; }
+      else if (f.meta.layoutId === "hs1") { badges[1] = "H&S Findings · Family Partner Sig + Date"; }
+      await renderPagesInto(f.originalBytes, el, Array.from({ length: f.meta.pageCount }, (_, k) => k + 1), previewWidth(), badges);
+    }
+  } finally { hideBusy(); }
+}
+
+function renderMultiSignModal() {
+  setSigningLock(true);
+  if (state.pad) { state.pad.destroy(); state.pad = null; }
+  rootEl.innerHTML = '<section class="sign-screen"><div class="sign-head"><div><h2>Customer Signature (Signs All ' + multiSign.forms.length + ' Forms)</h2><p id="multi-coverage">' + escHtml(coverageText()) + "</p></div>" +
+    '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;"><label class="date-box">Date <input id="sign-date" type="text" inputmode="numeric" value="' + escHtml(multiSign.dateText) + '" placeholder="MM/DD/YYYY" aria-label="Signature date" /></label>' +
+    '<button class="btn btn-ghost btn-sm" id="cancel-sign" type="button">Cancel</button></div></div>' +
+    '<div class="pad-wrap"><canvas id="sign-pad" aria-label="Customer signature pad"></canvas><div class="pad-guide"></div><div class="pad-x">✕</div><div class="pad-hint" id="pad-hint">Sign here (once for all forms)</div></div>' +
+    '<div class="sign-actions"><button class="btn btn-ghost btn-sm" id="clear-pad" type="button">Clear</button><button class="btn btn-secondary btn-sm" id="undo-pad" type="button">Undo</button><button class="btn btn-success" id="finish-sign" type="button">Done — Place Signature</button></div></section>';
+  const pad = new FreshSignaturePad(document.getElementById("sign-pad"));
+  state.pad = pad;
+  const hint = document.getElementById("pad-hint");
+  pad.onChange = () => hint.classList.toggle("hidden", !pad.isEmpty());
+  requestAnimationFrame(() => pad.resize());
+  const dateInput = document.getElementById("sign-date");
+  dateInput.addEventListener("change", () => { multiSign.dateText = dateInput.value.trim(); });
+  document.getElementById("cancel-sign").addEventListener("click", () => renderMultiPreviewScreen());
+  document.getElementById("clear-pad").addEventListener("click", () => pad.clear());
+  document.getElementById("undo-pad").addEventListener("click", () => pad.undo());
+  document.getElementById("finish-sign").addEventListener("click", async () => {
+    multiSign.dateText = dateInput.value.trim();
+    if (!isValidDateStr(multiSign.dateText)) { dateInput.focus(); dateInput.setCustomValidity("Use MM/DD/YYYY"); dateInput.reportValidity(); return; }
+    dateInput.setCustomValidity("");
+    if (pad.isEmpty()) { hint.textContent = "Please sign before continuing"; hint.classList.remove("hidden"); return; }
+    const pngBytes = await pad.toPngBytes();
+    await finalizeMultiSigned(pngBytes);
+  });
+}
+
+async function finalizeMultiSigned(pngBytes) {
+  showBusy("Placing signature & date on all forms…");
+  try {
+    // Stamp every form in memory first; only save if all succeed.
+    const stamped = [];
+    for (const f of multiSign.forms) {
+      const sigs = {};
+      for (const s of getActiveSlots(f.meta.layout, multiSign.includeCoOwner)) sigs[s.key] = pngBytes;
+      stamped.push(await stampSignaturesOnPdf(f.originalBytes, f.meta.layout, multiSign.includeCoOwner, sigs, multiSign.dateText));
+    }
+    multiSign.forms.forEach((f, i) => { f.signedBytes = stamped[i]; f.etrackBytes = null; });
+    const job = findQueueJob(multiSign.jobQueueId);
+    if (job) {
+      const now = new Date().toISOString();
+      for (const f of multiSign.forms) {
+        const d = (job.docs || []).find((x) => x.id === f.docId);
+        if (!d) continue;
+        d.signed = true; d.signedAt = now;
+        d.signedDriveBase64 = bytesToB64(f.signedBytes);
+        d.signedEtrackBase64 = null;
+        d.driveFileName = f.driveFileName; d.etrackFileName = f.etrackFileName;
+        d.signedDateText = multiSign.dateText;
+        d.signedWithAll = true;
+      }
+      await saveJobQueue();
+    }
+    multiSign.notice = "";
+    await renderMultiSignedScreen();
+  } catch (err) {
+    hideBusy();
+    await renderHome(err && err.message ? err.message : "Could not place the signature on all forms.");
+  }
+}
+
+function pdfFileFrom(bytes, filename) { return new File([new Blob([bytes], { type: "application/pdf" })], filename, { type: "application/pdf" }); }
+
+function buildMultiKromeShareText(job, forms) {
+  const jobIdLabel = job.jobId || (forms.find((f) => f.meta.jobId) || { meta: {} }).meta.jobId || "";
+  const parts = ["Signed " + forms.map((f) => f.label).join(" + ") + " for Krome"];
+  if (job.customer) parts.push("Customer: " + job.customer);
+  if (jobIdLabel) parts.push("Job #" + jobIdLabel);
+  if (job.driveFolderId) parts.push("Drive folder ID: " + job.driveFolderId);
+  parts.push("Files: " + forms.map((f) => f.driveFileName).join(", "));
+  return parts.join(" | ");
+}
+
+async function shareMultiplePdfsToKrome(items, title, text) {
+  const files = items.map((it) => pdfFileFrom(it.bytes, it.filename));
+  if (typeof navigator.share === "function") {
+    const data = { files, title, text };
+    let ok = true;
+    try { if (typeof navigator.canShare === "function") ok = navigator.canShare(data); } catch { ok = false; }
+    if (ok) {
+      try { await navigator.share(data); return "shared"; }
+      catch (err) { if (err && err.name === "AbortError") return "cancelled"; }
+    }
+  }
+  return "unsupported";
+}
+
+async function renderMultiSignedScreen() {
+  setSigningLock(false);
+  if (state.pad) { state.pad.destroy(); state.pad = null; }
+  const job = findQueueJob(multiSign.jobQueueId);
+  if (!job) { await renderHome(); return; }
+  const n = multiSign.forms.length;
+  const bothWord = n === 2 ? "Both" : "All " + n;
+  const shortNames = multiSign.forms.map((f) => f.short === "Pre-Job" ? "Pre-Job Packet" : f.short === "H&S" ? "H&S" : f.short).join(" + ");
+  const individual = multiSign.forms.map((f, i) => '<button class="btn btn-secondary" data-send-one="' + i + '" type="button">Send ' + escHtml(f.short === "Pre-Job" ? "Pre-Job Packet" : f.short === "H&S" ? "H&S Form" : f.label) + " Only</button>").join("");
+  const flats = multiSign.forms.map((f, i) => '<button class="btn btn-ghost btn-sm" data-etrack-one="' + i + '" type="button">E-Track Flat: ' + escHtml(f.short === "Pre-Job" ? "Pre-Job Packet" : f.short === "H&S" ? "H&S Form" : f.label) + "</button>").join("");
+  const fileList = multiSign.forms.map((f) => '<div class="slot-item"><strong>' + escHtml(f.label) + " · Signed ✓</strong><span>" + escHtml(f.driveFileName) + "</span></div>").join("");
+  rootEl.innerHTML = '<main class="screen"><div class="shell">' +
+    '<div class="topbar"><div><h2>Signed ✓ · ' + escHtml(job.customer) + '</h2><p class="topbar-sub">' + escHtml(shortNames) + " · one signature · Dated " + escHtml(multiSign.dateText) + "</p></div>" +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost btn-sm" id="multi-resign-btn" type="button">Re-Sign All</button>' +
+    '<button class="btn btn-secondary btn-sm" id="multi-back-jobs" type="button">← Back to Today&apos;s Jobs</button></div></div>' +
+    '<section class="panel"><div class="slot-list">' + fileList + "</div>" +
+    '<div class="export-grid krome-export-grid"><button class="btn btn-krome" id="multi-export-krome" type="button"><span class="btn-krome-title">Send ' + bothWord + ' Signed PDFs to Krome →</span><span class="btn-krome-sub">Pick Grok Bot in Share Sheet — sends ' + escHtml(shortNames) + " together</span></button>" +
+    '<div class="multi-note" id="multi-share-note" hidden></div>' +
+    '<div class="multi-secondary-grid">' + individual + "</div>" +
+    '<button class="btn btn-secondary" id="multi-etrack-all" type="button">Save / Share E-Track Flat Copies</button>' +
+    '<div class="multi-secondary-grid multi-flat-grid">' + flats + "</div>" +
+    '<button class="btn btn-ghost" id="multi-back-jobs-mid" type="button">← Back to Today&apos;s Jobs</button></div>' +
+    '<p class="export-note"><strong>Send ' + bothWord + ' Signed PDFs to Krome</strong> shares the Drive-ready signed copies (normal colors &amp; editable fields). <strong>E-Track Flat Copies</strong> (<code>*_ETRACK_FLAT.pdf</code>) rasterize every page onto an opaque white RGB background with 0 form fields.</p></section>' +
+    multiSign.forms.map((f, i) => '<h3 class="multi-form-head">' + escHtml(f.label) + ' · Signed ✓</h3><div class="pages multi-pages" id="multi-signed-' + i + '"></div>').join("") +
+    "</div></main>";
+  const note = document.getElementById("multi-share-note");
+  const showNote = (msg) => { note.hidden = false; note.textContent = msg; };
+  if (multiSign.notice) showNote(multiSign.notice);
+  document.getElementById("multi-resign-btn").addEventListener("click", () => openSignAllJob(multiSign.jobQueueId, true));
+  document.getElementById("multi-back-jobs").addEventListener("click", () => renderHome());
+  document.getElementById("multi-back-jobs-mid").addEventListener("click", () => renderHome());
+  document.getElementById("multi-export-krome").addEventListener("click", async () => {
+    const items = multiSign.forms.map((f) => ({ bytes: f.signedBytes, filename: f.driveFileName }));
+    const res = await shareMultiplePdfsToKrome(items, multiSign.forms.map((f) => f.driveFileName).join(" + "), buildMultiKromeShareText(job, multiSign.forms));
+    if (res === "unsupported") showNote("This browser can't share " + n + " files at once. Use the individual buttons below to send each signed PDF to Krome.");
+  });
+  rootEl.querySelectorAll("[data-send-one]").forEach((btn) => btn.addEventListener("click", async () => {
+    const f = multiSign.forms[Number(btn.getAttribute("data-send-one"))];
+    state.queueRef = { jobId: job.id, docId: f.docId };
+    state.meta = f.meta;
+    await shareSignedPdfToKrome(f.signedBytes, f.driveFileName);
+    state.queueRef = null;
+  }));
+  async function ensureFlat(f) {
+    if (!f.etrackBytes) f.etrackBytes = await buildEtrackFlatPdf(f.signedBytes);
+    const d = (job.docs || []).find((x) => x.id === f.docId);
+    if (d && d.signed) { d.signedEtrackBase64 = bytesToB64(f.etrackBytes); await saveJobQueue(); }
+    return f.etrackBytes;
+  }
+  rootEl.querySelectorAll("[data-etrack-one]").forEach((btn) => btn.addEventListener("click", async () => {
+    const f = multiSign.forms[Number(btn.getAttribute("data-etrack-one"))];
+    showBusy("Building E-Track Flat PDF (0 fields)…");
+    try { const b = await ensureFlat(f); hideBusy(); await shareOrSavePdf(b, f.etrackFileName); }
+    catch (err) { hideBusy(); alert("Could not build E-Track Flat PDF: " + (err && err.message ? err.message : err)); }
+  }));
+  document.getElementById("multi-etrack-all").addEventListener("click", async () => {
+    showBusy("Building E-Track Flat PDFs (0 fields)…");
+    try {
+      const items = [];
+      for (const f of multiSign.forms) items.push({ bytes: await ensureFlat(f), filename: f.etrackFileName });
+      hideBusy();
+      const res = await shareMultiplePdfsToKrome(items, items.map((x) => x.filename).join(" + "), "E-Track Flat copies | Customer: " + job.customer);
+      if (res === "unsupported") { showNote("This browser can't share several files at once — opening each E-Track Flat copy separately."); for (const it of items) await shareOrSavePdf(it.bytes, it.filename); }
+    } catch (err) { hideBusy(); alert("Could not build E-Track Flat PDFs: " + (err && err.message ? err.message : err)); }
+  });
+  showBusy("Rendering signed previews…");
+  try {
+    for (let i = 0; i < multiSign.forms.length; i += 1) {
+      const f = multiSign.forms[i];
+      const el = document.getElementById("multi-signed-" + i);
+      if (!el) return;
+      await renderPagesInto(f.signedBytes, el, Array.from({ length: f.meta.pageCount }, (_, k) => k + 1), previewWidth());
+    }
+  } finally { hideBusy(); }
 }
 
 renderHome();
