@@ -1,4 +1,4 @@
-const CACHE = "ges-cp-signer-v5";
+const CACHE = "ges-cp-signer-v6";
 const ASSETS = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {
