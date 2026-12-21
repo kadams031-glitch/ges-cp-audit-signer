@@ -1,4 +1,4 @@
-const CACHE = "cp-signer-v1";
+const CACHE = "ges-cp-signer-v2";
 const ASSETS = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -15,20 +15,44 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+function isHtmlRequest(request) {
+  if (request.mode === "navigate") return true;
+  const path = new URL(request.url).pathname;
+  return path.endsWith("/") || path.endsWith("/index.html");
+}
+
+async function networkFirst(request) {
+  const cache = await caches.open(CACHE);
+  try {
+    const res = await fetch(request, { cache: "no-cache" });
+    if (res && res.ok) {
+      cache.put("./index.html", res.clone());
+      cache.put("./", res.clone());
+    }
+    return res;
+  } catch (err) {
+    const hit = (await cache.match("./index.html")) || (await cache.match("./"));
+    if (hit) return hit;
+    throw err;
+  }
+}
+
+async function cacheFirst(request) {
+  const cache = await caches.open(CACHE);
+  const hit = await cache.match(request, { ignoreSearch: true });
+  if (hit) return hit;
+  const res = await fetch(request);
+  if (res && res.ok && res.type === "basic") cache.put(request, res.clone());
+  return res;
+}
+
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
-  event.respondWith(
-    caches.match(event.request, { ignoreSearch: true }).then((hit) => {
-      if (hit) return hit;
-      return fetch(event.request).then((res) => {
-        if (res && res.ok && res.type === "basic") {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put(event.request, copy));
-        }
-        return res;
-      }).catch(() => caches.match("./index.html"));
-    })
-  );
+  if (isHtmlRequest(event.request)) {
+    event.respondWith(networkFirst(event.request));
+  } else {
+    event.respondWith(cacheFirst(event.request));
+  }
 });

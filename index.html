@@ -203,6 +203,53 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; border: 0; }
   .sign-actions { grid-template-columns: 1fr 1fr; }
   .sign-actions .btn-success { grid-column: 1 / -1; }
 }
+
+/* Today's Jobs */
+.toast {
+  background: var(--green-soft); color: var(--green); border: 1px solid #b7dfc4;
+  border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; font-size: 16px; font-weight: 700;
+}
+.jobs-section { margin-bottom: 18px; }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 4px 2px 12px; flex-wrap: wrap; }
+.section-head h2 { margin: 0; font-size: 28px; color: var(--navy-deep); letter-spacing: -0.02em; }
+.section-date { color: var(--muted); font-size: 15px; font-weight: 600; }
+.job-list { display: grid; gap: 22px; }
+.job-card {
+  background: var(--card); border: 2px solid #c9d6e6; border-left: 8px solid var(--navy);
+  border-radius: 22px; padding: 18px 18px 18px 16px; box-shadow: 0 12px 28px rgba(10, 40, 70, 0.10);
+}
+.job-card.job-done { border-left-color: var(--green); }
+.job-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.job-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.job-num {
+  font-size: 12px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase;
+  color: #fff; background: var(--navy); border-radius: 8px; padding: 4px 8px;
+}
+.job-customer { margin: 0; font-size: 26px; line-height: 1.15; color: var(--navy-deep); letter-spacing: -0.02em; }
+.pill-time { background: #fff4d6; color: #7a4b00; font-size: 15px; }
+.job-remove {
+  flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; font-size: 26px; line-height: 1;
+  color: var(--muted); background: #f1ede4; display: grid; place-items: center;
+}
+.job-meta { margin: 8px 0 0; color: var(--muted); font-size: 16px; }
+.doc-list { display: grid; gap: 12px; margin-top: 16px; }
+.doc-row { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.doc-row.signed { grid-template-columns: 1fr auto; align-items: center; }
+.doc-row .btn { min-height: 66px; font-size: 20px; }
+.btn-signed { background: var(--green-soft); color: var(--green); border: 2px solid #9fd3b0; }
+.empty-jobs {
+  background: var(--card); border: 2px dashed #c9d6e6; border-radius: 22px; padding: 26px 18px;
+  display: grid; gap: 6px; text-align: center;
+}
+.empty-jobs strong { font-size: 21px; color: var(--navy-deep); }
+.empty-jobs span { color: var(--muted); font-size: 16px; }
+.action-bar {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px;
+  background: #efebe2; border: 1px solid var(--line); border-radius: 20px; padding: 12px;
+}
+.action-bar .action-btn { min-height: 54px; font-size: 16px; }
+.action-danger { color: var(--danger); border-color: #e3bcbc; }
+.back-jobs-bottom { margin-top: 14px; }
 </style>
       <link rel="manifest" href="./manifest.json" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
@@ -795,6 +842,7 @@ const state = {
   originalBytes: null, sourceFileName: "", meta: null, includeCoOwner: false, signMode: "once",
   dateText: formatToday(), signaturesByKey: {}, slotCursor: 0, signedDriveBytes: null, signedEtrackBytes: null,
   driveFileName: "", etrackFileName: "", pad: null, saveUrl: "",
+  queueRef: null,
 };
 const rootEl = document.getElementById("app");
 function showBusy(msg) { hideBusy(); const d = document.createElement("div"); d.className = "busy"; d.id = "busy"; d.textContent = msg; document.body.append(d); }
@@ -829,30 +877,280 @@ async function shareOrSavePdf(bytes, filename) {
   }
 }
 
-function renderHome(errMsg = "") {
+
+// ==================== Today's Jobs queue (local IndexedDB only) ====================
+const JOB_DB_NAME = "ges_cp_signer_db";
+const JOB_DB_STORE = "kv";
+const JOB_DB_KEY = "queue";
+let jobQueue = { bundleDate: "", jobs: [] };
+let jobQueueLoaded = false;
+let homeToastMsg = "";
+let homeErrorMsg = "";
+
+function openJobDb() {
+  return new Promise((resolve, reject) => {
+    if (!globalThis.indexedDB) { reject(new Error("IndexedDB unavailable")); return; }
+    const req = indexedDB.open(JOB_DB_NAME, 1);
+    req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains(JOB_DB_STORE)) db.createObjectStore(JOB_DB_STORE); };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("Could not open local job storage"));
+  });
+}
+async function idbGetQueue() {
+  const db = await openJobDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(JOB_DB_STORE, "readonly");
+      const req = tx.objectStore(JOB_DB_STORE).get(JOB_DB_KEY);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } finally { db.close(); }
+}
+async function idbPutQueue(value) {
+  const db = await openJobDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(JOB_DB_STORE, "readwrite");
+      tx.objectStore(JOB_DB_STORE).put(value, JOB_DB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+async function loadJobQueue() {
+  if (jobQueueLoaded) return jobQueue;
+  try {
+    const stored = await idbGetQueue();
+    if (stored && Array.isArray(stored.jobs)) jobQueue = stored;
+  } catch (err) { console.warn("Job storage unavailable", err); }
+  jobQueueLoaded = true;
+  return jobQueue;
+}
+async function saveJobQueue() {
+  try { await idbPutQueue(JSON.parse(JSON.stringify(jobQueue))); }
+  catch (err) { console.warn("Could not save jobs locally", err); homeErrorMsg = "Could not save jobs to this iPad's local storage."; }
+}
+function b64ToBytes(b64) {
+  const clean = String(b64 || "").replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function bytesToB64(bytes) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  return btoa(bin);
+}
+function findQueueDoc(ref) {
+  if (!ref) return null;
+  const job = jobQueue.jobs.find((j) => j.id === ref.jobId);
+  if (!job) return null;
+  const doc = (job.docs || []).find((d) => d.id === ref.docId);
+  return doc ? { job, doc } : null;
+}
+function normalizeBundle(raw) {
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.jobs)) throw new Error("That file is not a Daily Job Bundle (no jobs list found).");
+  const jobs = raw.jobs.map((j, ji) => {
+    if (!j || typeof j !== "object") throw new Error("Job " + (ji + 1) + " in the bundle is invalid.");
+    const docs = Array.isArray(j.docs) ? j.docs : [];
+    if (!docs.length) throw new Error("Job " + (ji + 1) + " in the bundle has no forms.");
+    const customer = String(j.customer || "Customer").trim();
+    return {
+      id: String(j.id || (customer.toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + ji + "-" + (raw.bundleDate || ""))),
+      customer,
+      time: String(j.time || "").trim(),
+      address: String(j.address || "").trim(),
+      jobId: String(j.jobId || "").trim(),
+      docs: docs.map((d, di) => {
+        if (!d || !d.pdfBase64) throw new Error("A form for " + customer + " is missing its PDF data.");
+        const bytes = b64ToBytes(d.pdfBase64);
+        if (bytes.length < 5 || String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) !== "%PDF") throw new Error("A form for " + customer + " is not a valid PDF.");
+        return {
+          id: String(d.id || "doc" + (di + 1)),
+          label: String(d.label || d.filename || "Form " + (di + 1)),
+          filename: String(d.filename || "form.pdf"),
+          pdfBase64: String(d.pdfBase64).replace(/^data:[^,]*,/, "").replace(/\s+/g, ""),
+          signed: Boolean(d.signed),
+          signedAt: d.signedAt || null,
+          signedDriveBase64: d.signedDriveBase64 || null,
+          signedEtrackBase64: d.signedEtrackBase64 || null,
+          driveFileName: d.driveFileName || "",
+          etrackFileName: d.etrackFileName || "",
+          signedDateText: d.signedDateText || "",
+        };
+      }),
+    };
+  });
+  if (!jobs.length) throw new Error("The bundle contains no jobs.");
+  return { bundleDate: String(raw.bundleDate || ""), jobs };
+}
+async function importDailyBundleFile(file) {
+  showBusy("Importing daily job bundle…");
+  try {
+    const text = await file.text();
+    let raw;
+    try { raw = JSON.parse(text); } catch { throw new Error("Could not read that bundle file (it is not valid JSON)."); }
+    const incoming = normalizeBundle(raw);
+    await loadJobQueue();
+    if (!jobQueue.jobs.length || (incoming.bundleDate && jobQueue.bundleDate && incoming.bundleDate !== jobQueue.bundleDate)) {
+      jobQueue = incoming;
+    } else {
+      const merged = jobQueue.jobs.slice();
+      for (const nj of incoming.jobs) {
+        const idx = merged.findIndex((j) => j.id === nj.id);
+        if (idx >= 0) {
+          // keep signed status for forms whose PDF did not change
+          for (const nd of nj.docs) {
+            const od = (merged[idx].docs || []).find((d) => d.id === nd.id);
+            if (od && od.signed && od.pdfBase64 === nd.pdfBase64) {
+              nd.signed = true; nd.signedAt = od.signedAt; nd.signedDriveBase64 = od.signedDriveBase64;
+              nd.signedEtrackBase64 = od.signedEtrackBase64; nd.driveFileName = od.driveFileName;
+              nd.etrackFileName = od.etrackFileName; nd.signedDateText = od.signedDateText;
+            }
+          }
+          merged[idx] = nj;
+        } else merged.push(nj);
+      }
+      jobQueue = { bundleDate: incoming.bundleDate || jobQueue.bundleDate, jobs: merged };
+    }
+    await saveJobQueue();
+    const forms = incoming.jobs.reduce((n, j) => n + j.docs.length, 0);
+    homeToastMsg = "Loaded " + incoming.jobs.length + " job" + (incoming.jobs.length === 1 ? "" : "s") + " (" + forms + " form" + (forms === 1 ? "" : "s") + ")";
+    homeErrorMsg = "";
+  } catch (err) {
+    homeErrorMsg = err && err.message ? err.message : "Could not import that bundle.";
+    homeToastMsg = "";
+  } finally { hideBusy(); }
+  await renderHome();
+}
+async function openQueueDoc(jobId, docId) {
+  await loadJobQueue();
+  const found = findQueueDoc({ jobId, docId });
+  if (!found) { homeErrorMsg = "That form is no longer in Today's Jobs."; await renderHome(); return; }
+  let bytes;
+  try { bytes = b64ToBytes(found.doc.pdfBase64); } catch { homeErrorMsg = "Could not read the saved PDF for that form."; await renderHome(); return; }
+  await openPdfFile(bytes, found.doc.filename, { jobId, docId });
+  if (found.doc.signed && found.doc.signedDriveBase64 && state.queueRef) {
+    state.signedDriveBytes = b64ToBytes(found.doc.signedDriveBase64);
+    state.signedEtrackBytes = found.doc.signedEtrackBase64 ? b64ToBytes(found.doc.signedEtrackBase64) : null;
+    if (found.doc.driveFileName) { state.driveFileName = found.doc.driveFileName; state.etrackFileName = found.doc.etrackFileName || found.doc.driveFileName.replace(/\.pdf$/i, "") + "_ETRACK_FLAT.pdf"; }
+    if (found.doc.signedDateText) state.dateText = found.doc.signedDateText;
+    await renderSignedScreen();
+  }
+}
+async function markQueueDocSigned() {
+  const found = findQueueDoc(state.queueRef);
+  if (!found || !state.signedDriveBytes) return;
+  found.doc.signed = true;
+  found.doc.signedAt = found.doc.signedAt || new Date().toISOString();
+  found.doc.signedDriveBase64 = bytesToB64(state.signedDriveBytes);
+  if (state.signedEtrackBytes) found.doc.signedEtrackBase64 = bytesToB64(state.signedEtrackBytes);
+  found.doc.driveFileName = state.driveFileName;
+  found.doc.etrackFileName = state.etrackFileName;
+  found.doc.signedDateText = state.dateText;
+  await saveJobQueue();
+}
+function formatBundleDate(iso) {
+  const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return "";
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+}
+function renderJobCard(job, index) {
+  const docs = (job.docs || []).map((d) => {
+    const ids = ' data-job="' + escHtml(job.id) + '" data-doc="' + escHtml(d.id) + '"';
+    if (d.signed) {
+      return '<div class="doc-row signed">' +
+        '<button class="btn btn-signed doc-open" type="button"' + ids + ">" + escHtml(d.label) + " · Signed ✓</button>" +
+        '<button class="btn btn-ghost btn-sm doc-resign" type="button"' + ids + ">Re-sign</button></div>";
+    }
+    return '<div class="doc-row"><button class="btn ' + (d.id === "hs" ? "btn-primary" : "btn-success") + ' doc-open" type="button"' + ids + ">Sign " + escHtml(d.label) + " →</button></div>";
+  }).join("");
+  const done = (job.docs || []).length > 0 && (job.docs || []).every((d) => d.signed);
+  return '<article class="job-card' + (done ? " job-done" : "") + '" data-job-card="' + escHtml(job.id) + '">' +
+    '<div class="job-head"><div class="job-title"><span class="job-num">Job ' + (index + 1) + "</span>" +
+    '<h3 class="job-customer">' + escHtml(job.customer) + "</h3>" +
+    (job.time ? '<span class="pill pill-time">' + escHtml(job.time) + "</span>" : "") +
+    (done ? '<span class="pill pill-green">All signed ✓</span>' : "") + "</div>" +
+    '<button class="job-remove" type="button" data-remove-job="' + escHtml(job.id) + '" aria-label="Remove ' + escHtml(job.customer) + '">×</button></div>' +
+    (job.address || job.jobId ? '<p class="job-meta">' + escHtml(job.address) + (job.address && job.jobId ? " · " : "") + (job.jobId ? "Job #" + escHtml(job.jobId) : "") + "</p>" : "") +
+    '<div class="doc-list">' + docs + "</div></article>";
+}
+
+async function renderHome(errMsg = "") {
   setSigningLock(false);
   if (state.pad) { state.pad.destroy(); state.pad = null; }
+  state.queueRef = null;
+  document.getElementById("save-panel")?.remove();
+  await loadJobQueue();
+  if (errMsg) homeErrorMsg = errMsg;
+  const jobs = jobQueue.jobs || [];
+  const err = homeErrorMsg; homeErrorMsg = "";
+  const toast = homeToastMsg; homeToastMsg = "";
+  const dateLabel = formatBundleDate(jobQueue.bundleDate);
+  const jobsHtml = jobs.length
+    ? '<div class="job-list">' + jobs.map((j, i) => renderJobCard(j, i)).join("") + "</div>"
+    : '<div class="empty-jobs"><strong>No jobs loaded yet</strong><span>Tap <b>Import Daily Job Bundle</b> below to load today\'s customers.</span></div>';
   rootEl.innerHTML = '<main class="screen"><div class="shell">' +
     '<header class="brand"><div class="brand-badge">GES</div><div><h1>Comfort Partners Audit Signer</h1><p>GreenLife Energy Solutions · 100% Offline iPad Signing (No Adobe Needed)</p></div></header>' +
-    '<section class="hero-card">' +
-    (errMsg ? '<div class="error-banner">' + escHtml(errMsg) + "</div>" : "") +
-    '<h2>Open a Comfort Partners PDF to Sign</h2>' +
-    '<p class="lede">Auto-detects your <strong>4-page Pre-Job Packet</strong> (signs Pages 2–4, leaves Page 1 cover and your auditor signatures untouched) and your separate <strong>1-page H&amp;S Conditions &amp; Findings</strong> form.</p>' +
-    '<div class="pill-row"><span class="pill pill-green">4-Page Pre-Job Packet</span><span class="pill pill-green">1-Page H&amp;S Findings</span><span class="pill">Drive + E-Track Flat Export</span><span class="pill">100% Offline</span></div>' +
-    '<div class="stack"><button class="btn btn-primary" id="pick-file" type="button">Open PDF from Files / Drive</button><input class="sr-only" id="file-input" type="file" accept="application/pdf,.pdf" /></div>' +
-    '<p class="privacy">Signature pad always starts blank — never caches a previous customer\'s signature. Everything stays on this device with zero internet connection required.</p>' +
-    '</section></div></main>';
+    (err ? '<div class="error-banner">' + escHtml(err) + "</div>" : "") +
+    (toast ? '<div class="toast" id="home-toast">' + escHtml(toast) + "</div>" : "") +
+    '<section class="jobs-section"><div class="section-head"><h2>Today\'s Jobs</h2>' + (dateLabel ? '<span class="section-date">' + escHtml(dateLabel) + "</span>" : "") + "</div>" +
+    jobsHtml + "</section>" +
+    '<section class="action-bar" aria-label="Job actions">' +
+    '<button class="btn btn-secondary action-btn" id="import-bundle" type="button">Import Daily Job Bundle (.json)</button>' +
+    '<input class="sr-only" id="bundle-input" type="file" accept=".json,application/json" />' +
+    '<button class="btn btn-ghost action-btn" id="pick-file" type="button">Open Single PDF from Files / Drive</button>' +
+    '<input class="sr-only" id="file-input" type="file" accept="application/pdf,.pdf" />' +
+    (jobs.length ? '<button class="btn btn-ghost action-btn action-danger" id="clear-jobs" type="button">Clear All Jobs</button>' : "") +
+    "</section>" +
+    '<p class="privacy">Jobs and customer PDFs are stored only on this iPad. Signature pad always starts blank — never caches a previous customer\'s signature. Works offline.</p>' +
+    "</div></main>";
   const input = document.getElementById("file-input");
   document.getElementById("pick-file").addEventListener("click", () => input.click());
   input.addEventListener("change", async () => {
     const file = input.files && input.files[0];
     if (!file) return;
     const buf = await file.arrayBuffer();
-    await openPdfFile(new Uint8Array(buf), file.name);
+    await openPdfFile(new Uint8Array(buf), file.name, null);
   });
+  const bundleInput = document.getElementById("bundle-input");
+  document.getElementById("import-bundle").addEventListener("click", () => bundleInput.click());
+  bundleInput.addEventListener("change", async () => {
+    const file = bundleInput.files && bundleInput.files[0];
+    if (!file) return;
+    await importDailyBundleFile(file);
+  });
+  const clearBtn = document.getElementById("clear-jobs");
+  if (clearBtn) clearBtn.addEventListener("click", async () => {
+    if (!confirm("Clear all jobs from Today's Jobs on this iPad?")) return;
+    jobQueue = { bundleDate: "", jobs: [] };
+    await saveJobQueue();
+    homeToastMsg = "All jobs cleared";
+    await renderHome();
+  });
+  rootEl.querySelectorAll(".doc-open").forEach((btn) => btn.addEventListener("click", () => openQueueDoc(btn.getAttribute("data-job"), btn.getAttribute("data-doc"))));
+  rootEl.querySelectorAll(".doc-resign").forEach((btn) => btn.addEventListener("click", async () => {
+    const ref = { jobId: btn.getAttribute("data-job"), docId: btn.getAttribute("data-doc") };
+    const found = findQueueDoc(ref);
+    if (!found) return;
+    await openPdfFile(b64ToBytes(found.doc.pdfBase64), found.doc.filename, ref);
+  }));
+  rootEl.querySelectorAll("[data-remove-job]").forEach((btn) => btn.addEventListener("click", async () => {
+    const id = btn.getAttribute("data-remove-job");
+    const job = jobQueue.jobs.find((j) => j.id === id);
+    if (!job || !confirm("Remove " + job.customer + " from Today's Jobs?")) return;
+    jobQueue.jobs = jobQueue.jobs.filter((j) => j.id !== id);
+    await saveJobQueue();
+    await renderHome();
+  }));
 }
 
-async function openPdfFile(bytes, fileName) {
+async function openPdfFile(bytes, fileName, queueRef = null) {
   showBusy("Opening PDF…");
   try {
     const meta = await inspectPdf(bytes, fileName);
@@ -862,6 +1160,7 @@ async function openPdfFile(bytes, fileName) {
     state.dateText = formatToday(); state.signaturesByKey = {}; state.slotCursor = 0;
     state.signedDriveBytes = null; state.signedEtrackBytes = null;
     state.driveFileName = names.driveName; state.etrackFileName = names.etrackName;
+    state.queueRef = queueRef || null;
     await renderPreviewScreen();
   } catch (err) {
     renderHome(err && err.message ? err.message : "Could not open that PDF.");
@@ -886,7 +1185,7 @@ async function renderPreviewScreen() {
   rootEl.innerHTML = '<main class="screen"><div class="shell">' +
     '<div class="topbar"><div><h2>' + escHtml(meta.customerName) + (meta.jobId ? " · #" + escHtml(meta.jobId) : "") + "</h2>" +
     '<p class="topbar-sub">' + escHtml(state.sourceFileName) + " · " + meta.pageCount + " page" + (meta.pageCount === 1 ? "" : "s") + "</p></div>" +
-    '<button class="btn btn-ghost btn-sm" id="back-home" type="button">← Open Different PDF</button></div>' +
+    '<button class="btn btn-ghost btn-sm" id="back-home" type="button">' + (state.queueRef ? "← Back to Today's Jobs" : "← Open Different PDF") + '</button></div>' +
     '<section class="panel"><div class="pill-row"><span class="pill pill-green">Detected: ' + escHtml(meta.layout.label) + '</span><span class="pill">' + escHtml(meta.layout.badge) + "</span></div>" +
     '<div class="slot-list">' + slotHtml + "</div>" + coOwnerHtml + modeHtml +
     '<button class="btn btn-success" id="start-sign" type="button">Hand iPad to Customer &amp; Sign →</button></section>' +
@@ -966,10 +1265,11 @@ async function renderSignedScreen() {
   const { meta } = state;
   rootEl.innerHTML = '<main class="screen"><div class="shell">' +
     '<div class="topbar"><div><h2>Signed · ' + escHtml(meta.customerName) + '</h2><p class="topbar-sub">' + escHtml(meta.layout.label) + " · Dated " + escHtml(state.dateText) + "</p></div>" +
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost btn-sm" id="resign-btn" type="button">Re-Sign</button><button class="btn btn-ghost btn-sm" id="new-pdf-btn" type="button">New PDF</button></div></div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost btn-sm" id="resign-btn" type="button">Re-Sign</button>' + (state.queueRef ? '<button class="btn btn-secondary btn-sm" id="new-pdf-btn" type="button">← Back to Today&apos;s Jobs</button>' : '<button class="btn btn-ghost btn-sm" id="new-pdf-btn" type="button">New PDF</button>') + '</div></div>' +
     '<section class="panel"><div class="filename-row"><label for="output-filename">Drive / Tablet Filename (editable)</label><input id="output-filename" type="text" value="' + escHtml(state.driveFileName) + '" /></div>' +
     '<div class="export-grid"><button class="btn btn-primary" id="export-drive" type="button">Save / Share Drive Copy (Unflattened)</button><button class="btn btn-success" id="export-etrack" type="button">Save / Share E-Track Flat Copy (0 Fields · Safe Colors)</button></div>' +
     '<p class="export-note"><strong>Drive Copy</strong> keeps normal colors &amp; editable fields for Google Drive / iPad. <strong>E-Track Flat Copy</strong> (<code>*_ETRACK_FLAT.pdf</code>) rasterizes every page onto an opaque white RGB background with 0 form fields so E-Track never renders it in negative.</p></section>' +
+    (state.queueRef ? '<button class="btn btn-secondary back-jobs-bottom" id="back-jobs-bottom" type="button">← Back to Today&apos;s Jobs</button>' : "") +
     '<div class="pages" id="signed-pages"></div></div></main>';
   const fnInput = document.getElementById("output-filename");
   fnInput.addEventListener("input", () => {
@@ -984,6 +1284,7 @@ async function renderSignedScreen() {
     let fn = fnInput.value.trim() || state.driveFileName;
     if (!/\.pdf$/i.test(fn)) fn += ".pdf";
     await shareOrSavePdf(state.signedDriveBytes, fn);
+    await markQueueDocSigned();
   });
   document.getElementById("export-etrack").addEventListener("click", async () => {
     let fn = fnInput.value.trim() || state.driveFileName;
@@ -994,11 +1295,14 @@ async function renderSignedScreen() {
       if (!state.signedEtrackBytes) state.signedEtrackBytes = await buildEtrackFlatPdf(state.signedDriveBytes);
       hideBusy();
       await shareOrSavePdf(state.signedEtrackBytes, etrackFn);
+      await markQueueDocSigned();
     } catch (err) {
       hideBusy();
       alert("Could not build E-Track Flat PDF: " + (err && err.message ? err.message : err));
     }
   });
+  const backBottom = document.getElementById("back-jobs-bottom");
+  if (backBottom) backBottom.addEventListener("click", () => renderHome());
   const pageNums = Array.from({ length: meta.pageCount }, (_, i) => i + 1);
   showBusy("Rendering signed preview…");
   try { await renderPagesInto(state.signedDriveBytes, document.getElementById("signed-pages"), pageNums, previewWidth()); } finally { hideBusy(); }
