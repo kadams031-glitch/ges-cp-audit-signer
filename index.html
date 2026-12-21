@@ -261,9 +261,6 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; border: 0; }
 .btn-krome-title { font-size: 24px; font-weight: 750; line-height: 1.15; }
 .btn-krome-sub { font-size: 14px; font-weight: 550; line-height: 1.3; color: #e3f5e9; max-width: 520px; }
 .krome-export-grid .btn-secondary, .krome-export-grid .btn-ghost { min-height: 56px; font-size: 17px; }</style>
-      <link rel="manifest" href="./manifest.json" />
-    <link rel="apple-touch-icon" href="./icon-192.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   </head>
   <body>
     <div id="app"></div>
@@ -1151,7 +1148,7 @@ async function renderHome(errMsg = "") {
     jobsHtml + "</section>" +
     '<section class="action-bar" aria-label="Job actions">' +
     '<button class="btn btn-secondary action-btn" id="import-bundle" type="button">Import Daily Job Bundle (.json)</button>' +
-    '<input class="sr-only" id="bundle-input" type="file" accept=".json,application/json" />' +
+    '<input class="sr-only" id="bundle-input" type="file" />' +
     '<button class="btn btn-ghost action-btn" id="pick-file" type="button">Open Single PDF from Files / Drive</button>' +
     '<input class="sr-only" id="file-input" type="file" accept="application/pdf,.pdf" />' +
     (jobs.length ? '<button class="btn btn-ghost action-btn action-danger" id="clear-jobs" type="button">Clear All Jobs</button>' : "") +
@@ -1362,12 +1359,5 @@ async function renderSignedScreen() {
 
 renderHome();
 </script>
-      <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', function () {
-          navigator.serviceWorker.register('./sw.js').catch(function () {});
-        });
-      }
-    </script>
   </body>
 </html>
